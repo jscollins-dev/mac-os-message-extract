@@ -1,0 +1,16 @@
+# Apps
+
+Each folder is a self-contained app — a capability with a protocol (README) and optionally automation code.
+
+**What belongs here:** Non-trivial protocols, SOPs, and the automation scripts that power them.
+
+**What doesn't:** Data, records, entries, logs. Those live in `knowledge/`.
+
+**Boundary test:** If you delete everything in `knowledge/{name}/`, the app still makes sense — it just has no data. If
+you delete `apps/{name}/`, you have data with no context.
+
+
+| App | Purpose | Schedule | Runtime |
+|-----|---------|----------|---------|
+
+**Total: 0 apps**

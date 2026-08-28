@@ -1,0 +1,14 @@
+# macOS metadata
+.DS_Store
+
+# Swift Package Manager build and IDE state
+.build/
+.swiftpm/
+
+# Xcode per-user state
+xcuserdata/
+*.xcuserstate
+
+# Generated application bundles and archives
+*.app
+*.xcarchive
