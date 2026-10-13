@@ -1,7 +1,103 @@
 import Foundation
 
-struct Contact: Identifiable, Hashable {
-    enum Kind: Hashable {
+/// The stable keyset boundary for a stored Messages row.
+///
+/// Message dates are not unique, so every ordering and range operation uses
+/// the raw date together with the SQLite rowid.
+struct MessageCursor: Hashable, Comparable, Sendable {
+    let rawDate: Int64
+    let rowid: Int64
+
+    init(rawDate: Int64, rowid: Int64) {
+        self.rawDate = rawDate
+        self.rowid = rowid
+    }
+
+    init(date: Int64, rowid: Int64) {
+        self.init(rawDate: date, rowid: rowid)
+    }
+
+    var date: Int64 { rawDate }
+
+    static func < (lhs: MessageCursor, rhs: MessageCursor) -> Bool {
+        if lhs.rawDate != rhs.rawDate { return lhs.rawDate < rhs.rawDate }
+        return lhs.rowid < rhs.rowid
+    }
+}
+
+struct MessageRange: Hashable, Sendable {
+    let lowerBound: MessageCursor
+    let upperBound: MessageCursor
+
+    init(_ first: MessageCursor, _ second: MessageCursor) {
+        if first <= second {
+            lowerBound = first
+            upperBound = second
+        } else {
+            lowerBound = second
+            upperBound = first
+        }
+    }
+
+    init(start: MessageCursor, end: MessageCursor) {
+        self.init(start, end)
+    }
+
+    var start: MessageCursor { lowerBound }
+    var end: MessageCursor { upperBound }
+
+    func contains(_ cursor: MessageCursor) -> Bool {
+        lowerBound...upperBound ~= cursor
+    }
+}
+
+struct MessageWindow: Sendable {
+    let messages: [ChatMessage]
+    let oldestCursor: MessageCursor?
+    let newestCursor: MessageCursor?
+    let hasOlder: Bool
+    let hasNewer: Bool
+
+    var oldest: MessageCursor? { oldestCursor }
+    var newest: MessageCursor? { newestCursor }
+
+    static let empty = MessageWindow(
+        messages: [],
+        oldestCursor: nil,
+        newestCursor: nil,
+        hasOlder: false,
+        hasNewer: false
+    )
+}
+
+struct SearchWindow: Sendable {
+    let messages: [ChatMessage]
+    let continuationCursor: MessageCursor?
+    let hasMore: Bool
+
+    var continuation: MessageCursor? { continuationCursor }
+
+    static let empty = SearchWindow(messages: [], continuationCursor: nil, hasMore: false)
+}
+
+enum ExportScope: Hashable, Sendable {
+    case fullConversation
+    case searchResults(query: String)
+    case range(MessageRange)
+}
+
+struct ExportSelection: Hashable, Sendable {
+    let filter: DirectionFilter
+    let scope: ExportScope
+
+    init(filter: DirectionFilter, scope: ExportScope) {
+        self.filter = filter
+        self.scope = scope
+    }
+}
+
+struct Contact: Identifiable, Hashable, Sendable {
+    enum Kind: Hashable, Sendable {
         case oneOnOne(handle: String)
         case group(chatRowID: Int64)
     }
@@ -24,7 +120,7 @@ struct Contact: Identifiable, Hashable {
 /// A tapback (iMessage reaction) applied to a message. iMessage stores
 /// these as separate message rows with `associated_message_type` 2000–2005
 /// (add) or 3000–3005 (remove), which we collapse into the target message.
-enum ReactionKind: Hashable {
+enum ReactionKind: Hashable, Sendable {
     case love, like, dislike, laugh, emphasis, question
 
     init?(rawType: Int) {
@@ -63,7 +159,7 @@ enum ReactionKind: Hashable {
     }
 }
 
-struct MessageReaction: Hashable {
+struct MessageReaction: Hashable, Sendable {
     let kind: ReactionKind
     let isFromMe: Bool
     /// Display name of the reactor for received reactions in group chats.
@@ -71,7 +167,7 @@ struct MessageReaction: Hashable {
     let senderName: String?
 }
 
-struct MessageAttachment: Hashable {
+struct MessageAttachment: Hashable, Sendable {
     /// Resolved absolute filesystem path (tilde expanded).
     let path: String
     let mimeType: String?
@@ -87,8 +183,9 @@ struct MessageAttachment: Hashable {
     }
 }
 
-struct ChatMessage: Identifiable {
+struct ChatMessage: Identifiable, Sendable {
     let id: Int
+    let cursor: MessageCursor
     let text: String
     let date: Date
     let isFromMe: Bool
@@ -98,9 +195,34 @@ struct ChatMessage: Identifiable {
     let senderName: String?
     let reactions: [MessageReaction]
     let attachments: [MessageAttachment]
+
+    init(
+        id: Int,
+        text: String,
+        date: Date,
+        isFromMe: Bool,
+        service: String,
+        senderName: String?,
+        reactions: [MessageReaction],
+        attachments: [MessageAttachment],
+        cursor: MessageCursor? = nil
+    ) {
+        self.id = id
+        self.cursor = cursor ?? MessageCursor(
+            rawDate: Int64((date.timeIntervalSince1970 - 978_307_200) * 1_000_000_000),
+            rowid: Int64(id)
+        )
+        self.text = text
+        self.date = date
+        self.isFromMe = isFromMe
+        self.service = service
+        self.senderName = senderName
+        self.reactions = reactions
+        self.attachments = attachments
+    }
 }
 
-enum DirectionFilter: String, CaseIterable {
+enum DirectionFilter: String, CaseIterable, Hashable, Sendable {
     case all = "All"
     case sent = "Sent"
     case received = "Received"

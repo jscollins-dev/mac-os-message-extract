@@ -9,6 +9,11 @@ let package = Package(
             name: "MessageExtract",
             path: "Sources/MessageExtract",
             resources: [.process("Assets.xcassets")]
+        ),
+        .testTarget(
+            name: "MessageExtractTests",
+            dependencies: ["MessageExtract"],
+            path: "Tests/MessageExtractTests"
         )
     ]
 )

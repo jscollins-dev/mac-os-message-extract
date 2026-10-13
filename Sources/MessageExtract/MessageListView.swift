@@ -3,10 +3,26 @@ import SwiftUI
 struct MessageListView: View {
     let contact: Contact
     let messages: [ChatMessage]
-    let allMessages: [ChatMessage]
+    let hasOlder: Bool
+    let hasNewer: Bool
+    let isNewestWindow: Bool
+    let messageCount: Int
+    let searchResults: [ChatMessage]
+    let searchResultCount: Int
+    let searchHasMore: Bool
+    let isSearchLoading: Bool
+    let rangeCount: Int
     @Binding var directionFilter: DirectionFilter
     let isLoading: Bool
-    let onExport: ([ChatMessage]) -> Void
+    let onLoadOlder: () -> Bool
+    let onLoadNewer: () -> Bool
+    let onJumpToNewest: () -> Void
+    let onSearchQueryChanged: (String) -> Void
+    let onContinueSearch: () -> Void
+    let onSearchResult: (ChatMessage) -> Void
+    let onRangeChanged: (MessageRange?) -> Void
+    let onFilterChanged: (DirectionFilter) -> Void
+    let onExport: (ExportSelection, Int) -> Void
 
     @State private var searchText = ""
     @State private var activeQuery = ""
@@ -15,23 +31,16 @@ struct MessageListView: View {
     @State private var scrollTargetID: Int?
     @State private var highlightedID: Int?
     @State private var isJumping = false
-
-    // Range-select mode
     @State private var isSelectMode = false
-    @State private var rangeFromID: Int?
-    @State private var rangeToID: Int?
-
+    @State private var rangeFrom: MessageCursor?
+    @State private var rangeTo: MessageCursor?
     @State private var displayedMessages: [ChatMessage] = []
     @State private var groupedMessages: [DayGroup] = []
-    /// Toggled by a sentinel at the bottom of the list via onAppear/onDisappear.
-    /// We deliberately avoid `.scrollPosition(id:)` here — that binding fires
-    /// on every scroll frame and re-runs the entire body, which on a multi-
-    /// thousand-message conversation produces the rainbow-spinner stalls
-    /// the user reported.
     @State private var isAtBottom = true
-    /// Tracks whether we've performed the one-shot scroll-to-bottom for the
-    /// current conversation. Resets when the contact changes.
     @State private var didInitialScroll = false
+    @State private var isPaging = false
+    @State private var pendingAnchorID: Int?
+    @State private var pendingBottomScroll = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,11 +49,6 @@ struct MessageListView: View {
             toolbar
             Divider()
             messageArea
-            // Always present in the hierarchy — collapses to zero height
-            // when not active. An if/else here would change the parent
-            // VStack's structural identity and force the LazyVStack above
-            // to fully re-render, which made the first Select-Range click
-            // feel laggy on big conversations.
             VStack(spacing: 0) {
                 if isSelectMode {
                     Divider()
@@ -54,26 +58,36 @@ struct MessageListView: View {
         }
         .onChange(of: searchText) { _, newValue in
             debounceTask?.cancel()
-            debounceTask = Task {
+            debounceTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 guard !Task.isCancelled else { return }
-                await MainActor.run { activeQuery = newValue }
+                activeQuery = newValue
+                onSearchQueryChanged(newValue)
             }
         }
+        .onChange(of: directionFilter) { _, newValue in
+            resetSelection()
+            isSelectMode = false
+            onFilterChanged(newValue)
+        }
         .onChange(of: contact) { _, _ in
+            debounceTask?.cancel()
             searchText = ""
             activeQuery = ""
             resetSelection()
             isSelectMode = false
             isAtBottom = true
             didInitialScroll = false
+            isPaging = false
         }
+        .onChange(of: messages.count) { _, _ in
+            recomputeDisplay()
+            isPaging = false
+        }
+        .onChange(of: searchResults.count) { _, _ in recomputeDisplay() }
         .onChange(of: activeQuery) { _, _ in recomputeDisplay() }
-        .onChange(of: messages.count) { _, _ in recomputeDisplay() }
         .onAppear { recomputeDisplay() }
     }
-
-    // MARK: Conversation header
 
     private var conversationHeader: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -97,8 +111,6 @@ struct MessageListView: View {
         .padding(.vertical, 10)
     }
 
-    // MARK: Toolbar
-
     private var toolbar: some View {
         VStack(spacing: 8) {
             HStack {
@@ -114,7 +126,6 @@ struct MessageListView: View {
                 Text(messageCountLabel)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-
                 Spacer()
 
                 Button {
@@ -127,33 +138,38 @@ struct MessageListView: View {
                 .help("Pick two messages to mark a range for export")
 
                 Button("Export…", systemImage: "square.and.arrow.up") {
-                    onExport(exportMessages)
+                    onExport(exportSelection, exportCount)
                 }
                 .buttonStyle(.bordered)
-                .disabled(exportMessages.isEmpty)
+                .disabled(exportCount == 0)
             }
 
             SearchField(text: $searchText, placeholder: "Search in conversation")
+            if !activeQuery.isEmpty && (searchHasMore || isSearchLoading) {
+                HStack {
+                    Spacer()
+                    if isSearchLoading { ProgressView().controlSize(.small) }
+                    Button("Load more results") { onContinueSearch() }
+                        .buttonStyle(.link)
+                        .disabled(isSearchLoading || !searchHasMore)
+                }
+            }
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
     }
 
     private var messageCountLabel: String {
-        if activeQuery.isEmpty {
-            return "\(messages.count) messages"
-        }
-        return "\(displayedMessages.count) of \(messages.count)"
+        if activeQuery.isEmpty { return "\(messageCount) messages" }
+        return "\(searchResultCount) of \(messageCount)"
     }
-
-    // MARK: Message Area
 
     @ViewBuilder
     private var messageArea: some View {
         if isLoading {
             ProgressView("Loading messages…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if allMessages.isEmpty {
+        } else if messages.isEmpty {
             ContentUnavailableView(
                 "No Messages",
                 systemImage: "bubble.left",
@@ -171,62 +187,65 @@ struct MessageListView: View {
     }
 
     private var scrollingMessageList: some View {
-        // Resolve range bounds once per body pass — the old per-row lookup
-        // was O(n) scans × n rows, which stalled large conversations.
-        let bounds = rangeBounds()
+        let bounds = rangeBounds
         let lastID = displayedMessages.last?.id
         return ScrollViewReader { proxy in
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(groupedMessages) { group in
-                            dateHeader(group.label)
-                            ForEach(group.messages) { msg in
-                                MessageRow(
-                                    message: msg,
-                                    contactName: contact.displayName,
-                                    isTappable: rowIsTappable,
-                                    isJumpHighlight: highlightedID == msg.id,
-                                    isInRange: bounds.map { msg.date >= $0.0 && msg.date <= $0.1 } ?? false,
-                                    isRangeAnchor: msg.id == rangeFromID || msg.id == rangeToID,
-                                    onTap: rowTapHandler(for: msg, proxy: proxy)
-                                )
-                                .id(msg.id)
-                            }
-                        }
-                        // Tail sentinel — fires only when the last row enters
-                        // or leaves the viewport, so we get a clean "is the
-                        // user near the bottom" signal without the per-frame
-                        // body re-evaluation that .scrollPosition causes.
                         Color.clear
                             .frame(height: 1)
-                            .onAppear { isAtBottom = true }
+                            .onAppear { requestOlderPage() }
+
+                        ForEach(groupedMessages) { group in
+                            dateHeader(group.label)
+                            ForEach(group.messages) { message in
+                                MessageRow(
+                                    message: message,
+                                    contactName: contact.displayName,
+                                    isTappable: rowIsTappable,
+                                    isJumpHighlight: highlightedID == message.id,
+                                    isInRange: bounds?.contains(message.cursor) ?? false,
+                                    isRangeAnchor: message.cursor == rangeFrom || message.cursor == rangeTo,
+                                    onTap: rowTapHandler(for: message, proxy: proxy)
+                                )
+                                .id(message.id)
+                            }
+                        }
+
+                        Color.clear
+                            .frame(height: 1)
+                            .onAppear {
+                                isAtBottom = true
+                                requestNewerPage()
+                            }
                             .onDisappear { isAtBottom = false }
                     }
                     .padding(.vertical, 8)
                 }
                 .onChange(of: groupedMessages.count) { oldCount, newCount in
-                    guard newCount > 0,
-                          scrollTargetID == nil,
-                          activeQuery.isEmpty,
-                          let last = displayedMessages.last
-                    else { return }
-
-                    if !didInitialScroll {
-                        // First content render for this conversation.
+                    guard newCount > 0, scrollTargetID == nil, activeQuery.isEmpty,
+                          let last = displayedMessages.last else { return }
+                    if pendingBottomScroll {
+                        pendingBottomScroll = false
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(last.id, anchor: .bottom)
+                            isAtBottom = true
+                        }
+                    } else if let anchor = pendingAnchorID {
+                        pendingAnchorID = nil
+                        DispatchQueue.main.async { proxy.scrollTo(anchor, anchor: .top) }
+                    } else if !didInitialScroll {
                         proxy.scrollTo(last.id, anchor: .bottom)
                         didInitialScroll = true
-                        return
-                    }
-
-                    // Stage-2 fill: when older history is prepended, the
-                    // ScrollView's content offset would otherwise leave the
-                    // user mid-history. Re-pin to the tail if they were
-                    // already at the bottom (the common case right after
-                    // initial load).
-                    if isAtBottom, newCount > oldCount {
+                    } else if isAtBottom, newCount > oldCount {
                         proxy.scrollTo(last.id, anchor: .bottom)
                     }
+                }
+                .onChange(of: messages.first?.cursor) { _, _ in
+                    guard let anchor = pendingAnchorID else { return }
+                    pendingAnchorID = nil
+                    DispatchQueue.main.async { proxy.scrollTo(anchor, anchor: .top) }
                 }
                 .task(id: scrollTargetID) {
                     guard let target = scrollTargetID else { return }
@@ -246,9 +265,13 @@ struct MessageListView: View {
 
     private func jumpToBottomButton(targetID: Int?, proxy: ScrollViewProxy) -> some View {
         Button {
-            if let id = targetID {
+            if !isNewestWindow {
+                pendingBottomScroll = true
+                onJumpToNewest()
+            }
+            if let targetID {
                 withAnimation(.easeOut(duration: 0.25)) {
-                    proxy.scrollTo(id, anchor: .bottom)
+                    proxy.scrollTo(targetID, anchor: .bottom)
                 }
             }
         } label: {
@@ -256,46 +279,36 @@ struct MessageListView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.primary)
                 .frame(width: 34, height: 34)
-                .background(
-                    Circle()
-                        .fill(.regularMaterial)
-                        .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
-                )
+                .background(Circle().fill(.regularMaterial).shadow(color: .black.opacity(0.18), radius: 4, y: 2))
         }
         .buttonStyle(.plain)
         .help("Jump to most recent")
     }
 
-    /// Performs a jump to a message: waits for the full conversation to
-    /// rebuild, then scrollTo's multiple times at increasing delays so
-    /// LazyVStack has room to realize the target row.
+    private func requestOlderPage() {
+        guard didInitialScroll, !isPaging, activeQuery.isEmpty else { return }
+        pendingAnchorID = displayedMessages.first?.id
+        if onLoadOlder() { isPaging = true }
+    }
+
+    private func requestNewerPage() {
+        guard didInitialScroll, !isPaging, activeQuery.isEmpty else { return }
+        if onLoadNewer() { isPaging = true }
+    }
+
     @MainActor
     private func performJump(to target: Int, proxy: ScrollViewProxy) async {
-        // Wait until the full conversation has been rebuilt and the target
-        // row is in the displayed set. Up to 3 seconds.
         let deadline = Date().addingTimeInterval(3.0)
         while Date() < deadline {
-            if activeQuery.isEmpty,
-               displayedMessages.count == messages.count,
-               displayedMessages.contains(where: { $0.id == target }) {
-                break
-            }
+            if activeQuery.isEmpty, displayedMessages.contains(where: { $0.id == target }) { break }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
-        // One runloop for layout to settle.
         try? await Task.sleep(nanoseconds: 60_000_000)
-
-        // Scroll several times. The first call may undershoot because
-        // LazyVStack hasn't realized intermediate rows; each retry lets
-        // it catch up.
         for _ in 0..<3 {
             proxy.scrollTo(target, anchor: .center)
             try? await Task.sleep(nanoseconds: 110_000_000)
         }
-
-        withAnimation(.easeInOut(duration: 0.2)) {
-            isJumping = false
-        }
+        withAnimation(.easeInOut(duration: 0.2)) { isJumping = false }
         scrollTargetID = nil
     }
 
@@ -309,25 +322,23 @@ struct MessageListView: View {
             .background(Color(nsColor: .windowBackgroundColor).opacity(0.9))
     }
 
-    // MARK: Selection bar
-
     private var selectionBar: some View {
         HStack(spacing: 12) {
-            Image(systemName: "checklist")
-                .foregroundStyle(.secondary)
-            Text(selectionSummary)
-                .font(.callout)
+            Image(systemName: "checklist").foregroundStyle(.secondary)
+            Text(selectionSummary).font(.callout)
             Spacer()
             Button("Clear") { resetSelection() }
                 .buttonStyle(.bordered)
-                .disabled(rangeFromID == nil && rangeToID == nil)
+                .disabled(rangeFrom == nil && rangeTo == nil)
             Button {
-                onExport(rangeMessages)
+                if let range {
+                    onExport(ExportSelection(filter: directionFilter, scope: .range(range)), rangeCount)
+                }
             } label: {
                 Label("Export Selection", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(.borderedProminent)
-            .disabled(rangeMessages.isEmpty)
+            .disabled(range == nil || rangeCount == 0)
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
@@ -335,33 +346,24 @@ struct MessageListView: View {
     }
 
     private var selectionSummary: String {
-        switch (rangeFromID, rangeToID) {
-        case (nil, _):
-            return "Tap a message to mark the start of the range."
-        case (_, nil):
-            return "Tap another message to mark the end."
-        default:
-            return "\(rangeMessages.count) messages selected"
+        switch (rangeFrom, rangeTo) {
+        case (nil, _): return "Tap a message to mark the start of the range."
+        case (_, nil): return "Tap another message to mark the end."
+        default: return "\(rangeCount) messages selected"
         }
     }
 
-    // MARK: Tap routing
+    private var rowIsTappable: Bool { isSelectMode || !activeQuery.isEmpty }
 
-    private var rowIsTappable: Bool {
-        isSelectMode || !activeQuery.isEmpty
-    }
-
-    private func rowTapHandler(for msg: ChatMessage, proxy: ScrollViewProxy) -> (() -> Void)? {
-        if isSelectMode {
-            return { markRangeEndpoint(msg.id) }
-        }
+    private func rowTapHandler(for message: ChatMessage, proxy: ScrollViewProxy) -> (() -> Void)? {
+        if isSelectMode { return { markRangeEndpoint(message.cursor) } }
         if !activeQuery.isEmpty {
-            return { jumpTo(messageID: msg.id, proxy: proxy) }
+            return {
+                jumpToSearchResult(message, proxy: proxy)
+            }
         }
         return nil
     }
-
-    // MARK: Range selection
 
     private func toggleSelectMode() {
         isSelectMode.toggle()
@@ -369,125 +371,102 @@ struct MessageListView: View {
     }
 
     private func resetSelection() {
-        rangeFromID = nil
-        rangeToID = nil
+        rangeFrom = nil
+        rangeTo = nil
+        onRangeChanged(nil)
     }
 
-    private func markRangeEndpoint(_ id: Int) {
-        if rangeFromID == nil {
-            rangeFromID = id
-            rangeToID = nil
-        } else if rangeToID == nil {
-            if id == rangeFromID {
-                rangeFromID = nil
-            } else {
-                rangeToID = id
-            }
+    private func markRangeEndpoint(_ cursor: MessageCursor) {
+        if rangeFrom == nil {
+            rangeFrom = cursor
+            rangeTo = nil
+        } else if rangeTo == nil {
+            if cursor == rangeFrom { rangeFrom = nil }
+            else { rangeTo = cursor }
         } else {
-            // Both set — restart with this as the new start.
-            rangeFromID = id
-            rangeToID = nil
+            rangeFrom = cursor
+            rangeTo = nil
+        }
+        if let rangeFrom, let rangeTo {
+            onRangeChanged(MessageRange(rangeFrom, rangeTo))
+        } else {
+            onRangeChanged(nil)
         }
     }
 
-    /// Returns the (start, end) dates of the currently selected range, based
-    /// on the two anchor messages. Anchors are resolved against `allMessages`
-    /// so the range works even when the user picks endpoints from search results.
-    private func rangeBounds() -> (Date, Date)? {
-        guard let fromID = rangeFromID, let toID = rangeToID else { return nil }
-        guard let fromMsg = allMessages.first(where: { $0.id == fromID }),
-              let toMsg = allMessages.first(where: { $0.id == toID }) else { return nil }
-        let lo = min(fromMsg.date, toMsg.date)
-        let hi = max(fromMsg.date, toMsg.date)
-        return (lo, hi)
+    private var range: MessageRange? {
+        guard let rangeFrom, let rangeTo else { return nil }
+        return MessageRange(rangeFrom, rangeTo)
     }
 
-    /// Messages in the selected range, honoring the current direction filter.
-    private var rangeMessages: [ChatMessage] {
-        guard let (lo, hi) = rangeBounds() else { return [] }
-        return allMessages.filter { msg in
-            msg.date >= lo && msg.date <= hi && directionFilter.matches(msg)
+    private var rangeBounds: MessageRange? { range }
+
+    private var exportSelection: ExportSelection {
+        if let range {
+            return ExportSelection(filter: directionFilter, scope: .range(range))
         }
-    }
-
-    /// What the top-right Export button exports: the range if one is set,
-    /// otherwise the currently-filtered/searched display.
-    private var exportMessages: [ChatMessage] {
-        if isSelectMode && !rangeMessages.isEmpty {
-            return rangeMessages
+        if !activeQuery.isEmpty {
+            return ExportSelection(filter: directionFilter, scope: .searchResults(query: activeQuery))
         }
-        return displayedMessages
+        return ExportSelection(filter: directionFilter, scope: .fullConversation)
     }
 
-    // MARK: Jump
+    private var exportCount: Int {
+        if range != nil { return rangeCount }
+        if !activeQuery.isEmpty { return searchResultCount }
+        return messageCount
+    }
 
-    private func jumpTo(messageID: Int, proxy: ScrollViewProxy) {
+    private func jumpToSearchResult(_ message: ChatMessage, proxy: ScrollViewProxy) {
         debounceTask?.cancel()
         isJumping = true
-        highlightedID = messageID
-        scrollTargetID = messageID
+        highlightedID = message.id
+        scrollTargetID = message.id
+        onSearchResult(message)
         searchText = ""
         activeQuery = ""
-
-        Task {
+        Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_800_000_000)
-            await MainActor.run {
-                if highlightedID == messageID { highlightedID = nil }
-            }
+            if highlightedID == message.id { highlightedID = nil }
         }
     }
-
-    // MARK: Display computation (off the main thread)
 
     private func recomputeDisplay() {
         computeTask?.cancel()
-        let sourceMessages = messages
-        let query = activeQuery
-
+        let source = activeQuery.isEmpty ? messages : searchResults
         computeTask = Task.detached(priority: .userInitiated) {
-            let filtered: [ChatMessage]
-            if query.isEmpty {
-                filtered = sourceMessages
-            } else {
-                filtered = sourceMessages.filter {
-                    $0.text.localizedCaseInsensitiveContains(query)
-                }
-            }
-            if Task.isCancelled { return }
-
             let formatter = DateFormatter()
             formatter.dateStyle = .medium
             formatter.timeStyle = .none
-
             var groups: [DayGroup] = []
             var currentKey = ""
-            var currentMsgs: [ChatMessage] = []
-            for msg in filtered {
-                let key = formatter.string(from: msg.date)
+            var currentMessages: [ChatMessage] = []
+            for message in source {
+                let key = formatter.string(from: message.date)
                 if key != currentKey {
-                    if !currentMsgs.isEmpty {
-                        groups.append(DayGroup(label: currentKey, messages: currentMsgs))
+                    if !currentMessages.isEmpty {
+                        groups.append(DayGroup(label: currentKey, messages: currentMessages))
                     }
                     currentKey = key
-                    currentMsgs = [msg]
+                    currentMessages = [message]
                 } else {
-                    currentMsgs.append(msg)
+                    currentMessages.append(message)
                 }
             }
-            if !currentMsgs.isEmpty {
-                groups.append(DayGroup(label: currentKey, messages: currentMsgs))
+            if !currentMessages.isEmpty {
+                groups.append(DayGroup(label: currentKey, messages: currentMessages))
             }
-            if Task.isCancelled { return }
-
+            guard !Task.isCancelled else { return }
+            let finishedGroups = groups
             await MainActor.run {
-                self.displayedMessages = filtered
-                self.groupedMessages = groups
+                self.displayedMessages = source
+                self.groupedMessages = finishedGroups
             }
         }
     }
 }
 
-struct DayGroup: Identifiable {
+struct DayGroup: Identifiable, Sendable {
     let label: String
     let messages: [ChatMessage]
     var id: String { label }
