@@ -48,6 +48,10 @@ Settings → Privacy & Security → Full Disk Access. macOS won't let any app re
 `~/Library/Messages/chat.db` without it. Once access is granted, click Connect,
 pick a conversation, and export.
 
+## Repo layout
+
+The app is in `Sources/` and `Tests/`. The `.claude`, `.codex`, `.cursor`, `.gemini` and `.github/prompts` folders, `AGENTS.md`, and the empty `apps`, `integrations`, `knowledge`, `journal` and `projects` folders are the AI tooling I work with. You can ignore them.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
