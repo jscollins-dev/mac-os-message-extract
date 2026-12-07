@@ -1,7 +1,34 @@
 # Message Extract
 
-Message Extract reads a macOS Messages `chat.db` copy in read-only mode and
-exports conversations as plain text or Markdown.
+Message Extract is a macOS app that exports your Messages conversations as plain
+text or Markdown. It reads a copy of the Messages database in read-only mode, so
+your actual message history is never touched.
+
+I built it because I needed to get long Messages conversations into readable text
+so I could review them away from my phone. Scrolling back through months of a
+thread on a phone screen gets old fast.
+
+## Install and run
+
+You need macOS 14 or later and the Swift toolchain (Xcode or the Command Line
+Tools).
+
+```sh
+git clone https://github.com/jscollins-dev/mac-os-message-extract.git
+cd mac-os-message-extract
+./build_app.sh
+mv MessageExtract.app /Applications/
+open /Applications/MessageExtract.app
+```
+
+On first launch the app walks you through granting Full Disk Access in System
+Settings → Privacy & Security → Full Disk Access. macOS won't let any app read
+`~/Library/Messages/chat.db` without it. Once access is granted, click Connect,
+pick a conversation, and export.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ## Developer notes
 
