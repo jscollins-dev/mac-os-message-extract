@@ -52,6 +52,14 @@ struct ContentView: View {
             detailContent
         }
         .onAppear {
+            if let demo = DemoMode.current {
+                if demo.onboardingStep != nil {
+                    showOnboarding = true
+                } else {
+                    database.openDatabase(at: demo.databasePath)
+                }
+                return
+            }
             if !hasCompletedOnboarding {
                 showOnboarding = true
             } else if database.databasePath == nil {
@@ -60,7 +68,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showOnboarding) {
             OnboardingView(database: database) {
-                hasCompletedOnboarding = true
+                if DemoMode.current == nil { hasCompletedOnboarding = true }
                 showOnboarding = false
                 if database.databasePath == nil {
                     database.tryOpenDefault(silent: true)
@@ -69,6 +77,19 @@ struct ContentView: View {
         }
         .onChange(of: selectedContact) { _, contact in
             loadNewestWindow(for: contact)
+        }
+        .onChange(of: database.contacts) { _, contacts in
+            guard let name = DemoMode.current?.conversation, selectedContact == nil else { return }
+            selectedContact = contacts.first { $0.displayName == name }
+        }
+        .onChange(of: messageCount) { _, count in
+            guard DemoMode.current?.scene == .export, count > 0,
+                  exportRequest == nil, let contact = selectedContact else { return }
+            exportConversation(
+                contact: contact,
+                selection: ExportSelection(filter: directionFilter, scope: .fullConversation),
+                count: count
+            )
         }
         .alert("Error", isPresented: .constant(database.error != nil)) {
             Button("OK") { database.error = nil }

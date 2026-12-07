@@ -24,7 +24,7 @@ struct MessageListView: View {
     let onFilterChanged: (DirectionFilter) -> Void
     let onExport: (ExportSelection, Int) -> Void
 
-    @State private var searchText = ""
+    @State private var searchText = DemoMode.current?.search ?? ""
     @State private var activeQuery = ""
     @State private var debounceTask: Task<Void, Never>?
     @State private var computeTask: Task<Void, Never>?
@@ -86,7 +86,13 @@ struct MessageListView: View {
         }
         .onChange(of: searchResults.count) { _, _ in recomputeDisplay() }
         .onChange(of: activeQuery) { _, _ in recomputeDisplay() }
-        .onAppear { recomputeDisplay() }
+        .onAppear {
+            recomputeDisplay()
+            if DemoMode.current != nil, !searchText.isEmpty {
+                activeQuery = searchText
+                onSearchQueryChanged(searchText)
+            }
+        }
     }
 
     private var conversationHeader: some View {

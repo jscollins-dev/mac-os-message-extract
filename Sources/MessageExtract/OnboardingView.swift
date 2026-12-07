@@ -5,11 +5,14 @@ struct OnboardingView: View {
     @ObservedObject var database: MessageDatabase
     let onFinish: () -> Void
 
-    @State private var step: Step = .welcome
+    @State private var step: Step = DemoMode.current?.onboardingStep ?? .welcome
     @State private var fdaGranted = false
     @State private var isCheckingFDA = false
-    @State private var contactsStatus: ContactsStatus = .unknown
-    @State private var tutorialIndex = 0
+    @State private var contactsStatus: ContactsStatus =
+        DemoMode.current?.scene == .contactsGranted
+            ? .granted(count: Set(DemoMode.current?.names.values.map { $0 } ?? []).count)
+            : .unknown
+    @State private var tutorialIndex = DemoMode.current?.tutorialIndex ?? 0
     @State private var heroWiggle = false
 
     enum Step: Int, CaseIterable {
@@ -224,27 +227,29 @@ struct OnboardingView: View {
     private var tutorialStep: some View {
         VStack(spacing: 18) {
             Spacer(minLength: 0)
-            TabView(selection: $tutorialIndex) {
-                tutorialCard(
-                    tag: 0,
-                    icon: "magnifyingglass",
-                    title: "Search Anywhere",
-                    body: "Use the sidebar search to find a person, or search inside an open conversation to find a specific message."
-                )
-                tutorialCard(
-                    tag: 1,
-                    icon: "arrow.up.right.circle.fill",
-                    title: "Jump to Context",
-                    body: "Tap any message in search results to jump straight to that moment in the full conversation."
-                )
-                tutorialCard(
-                    tag: 2,
-                    icon: "checklist",
-                    title: "Select & Export",
-                    body: "Click **Select Range**, pick a start and end message, then export just that stretch as plain text or Markdown."
-                )
+            // A plain switch: on macOS a TabView draws an empty tab bar here.
+            ZStack {
+                switch tutorialIndex {
+                case 0:
+                    tutorialCard(
+                        icon: "magnifyingglass",
+                        title: "Search Anywhere",
+                        body: "Use the sidebar search to find a person, or search inside an open conversation to find a specific message."
+                    )
+                case 1:
+                    tutorialCard(
+                        icon: "arrow.up.right.circle.fill",
+                        title: "Jump to Context",
+                        body: "Tap any message in search results to jump straight to that moment in the full conversation."
+                    )
+                default:
+                    tutorialCard(
+                        icon: "checklist",
+                        title: "Select & Export",
+                        body: "Click **Select Range**, pick a start and end message, then export just that stretch as plain text or Markdown."
+                    )
+                }
             }
-            .tabViewStyle(.automatic)
             .frame(maxHeight: 300)
 
             HStack(spacing: 8) {
@@ -260,7 +265,7 @@ struct OnboardingView: View {
         .padding(.horizontal, 40)
     }
 
-    private func tutorialCard(tag: Int, icon: String, title: String, body: String) -> some View {
+    private func tutorialCard(icon: String, title: String, body: String) -> some View {
         VStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 54))
@@ -281,7 +286,6 @@ struct OnboardingView: View {
                 .fill(Color(nsColor: .controlBackgroundColor).opacity(0.7))
                 .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
         )
-        .tag(tag)
     }
 
     // MARK: Footer controls
@@ -425,7 +429,9 @@ struct OnboardingView: View {
         if animated {
             isCheckingFDA = true
         }
-        let granted = MessageDatabase.canReallyRead(MessageDatabase.defaultChatDBPath)
+        // Screenshot mode shows the not-yet-granted Full Disk Access step.
+        let granted = DemoMode.current.map { $0.scene != .fullDisk }
+            ?? MessageDatabase.canReallyRead(MessageDatabase.defaultChatDBPath)
 
         let work = {
             withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {

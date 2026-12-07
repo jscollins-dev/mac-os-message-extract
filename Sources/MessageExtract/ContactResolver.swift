@@ -29,6 +29,11 @@ final class ContactResolver {
     /// Requests Contacts access and builds the lookup index.
     /// Completion fires on the main queue once both steps finish.
     func requestAccess(completion: @escaping (Bool) -> Void) {
+        if let demo = DemoMode.current {
+            useDemoNames(demo.names)
+            DispatchQueue.main.async { completion(true) }
+            return
+        }
         let status = CNContactStore.authorizationStatus(for: .contacts)
         switch status {
         case .authorized:
@@ -51,6 +56,23 @@ final class ContactResolver {
             isAuthorized = false
             DispatchQueue.main.async { completion(false) }
         }
+    }
+
+    /// Screenshot mode: index invented names instead of the Contacts store.
+    func useDemoNames(_ names: [String: String]) {
+        var phones: [String: String] = [:]
+        var emails: [String: String] = [:]
+        for (handle, name) in names {
+            if handle.contains("@") {
+                emails[handle.lowercased()] = name
+            } else {
+                phones[Self.normalizePhone(handle)] = name
+            }
+        }
+        phoneMap = phones
+        emailMap = emails
+        isAuthorized = true
+        isIndexed = true
     }
 
     private func buildIndexAsync(_ done: @escaping () -> Void) {

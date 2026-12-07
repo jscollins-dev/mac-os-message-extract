@@ -19,6 +19,7 @@ final class MessageDatabase: ObservableObject {
 
     init(repository: MessageRepository? = nil) {
         let resolver = ContactResolver()
+        if let demo = DemoMode.current { resolver.useDemoNames(demo.names) }
         self.resolver = resolver
         self.repository = repository ?? MessageRepository(resolver: resolver)
     }
@@ -41,10 +42,11 @@ final class MessageDatabase: ObservableObject {
 
     @discardableResult
     func tryOpenDefault(silent: Bool = true) -> Bool {
-        let path = Self.defaultChatDBPath
+        // Screenshot mode must never reach the real Messages database.
+        let path = DemoMode.current?.databasePath ?? Self.defaultChatDBPath
         guard Self.canReallyRead(path) else {
             if !silent {
-                error = "Cannot read ~/Library/Messages/chat.db.\n\nGrant Full Disk Access to this app in System Settings → Privacy & Security → Full Disk Access, then click Connect again."
+                error = "Cannot read \((path as NSString).abbreviatingWithTildeInPath).\n\nGrant Full Disk Access to this app in System Settings → Privacy & Security → Full Disk Access, then click Connect again."
             }
             return false
         }

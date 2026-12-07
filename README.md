@@ -8,6 +8,28 @@ I built it because I needed to get long Messages conversations into readable tex
 so I could review them away from my phone. Scrolling back through months of a
 thread on a phone screen gets old fast.
 
+![A conversation open in Message Extract](docs/screenshots/conversation.png)
+
+## Screenshots
+
+Every name, number and message in these is made up. They come from a fake
+Messages database that `scripts/demo/screenshots.sh` builds and captures, so
+you can regenerate them after a UI change.
+
+| | |
+|---|---|
+| ![Searching inside a conversation](docs/screenshots/search.png) | ![Export options](docs/screenshots/export.png) |
+| Search inside a conversation | Export as plain text or Markdown |
+| ![A group chat](docs/screenshots/group-chat.png) | |
+| Group chats show who said what | |
+
+First launch walks you through setup:
+
+| | | |
+|---|---|---|
+| ![Welcome](docs/screenshots/onboarding-1-welcome.png) | ![Full Disk Access step](docs/screenshots/onboarding-2-full-disk-access.png) | ![Contacts step](docs/screenshots/onboarding-3-contacts.png) |
+| ![Contacts connected](docs/screenshots/onboarding-4-contacts-connected.png) | ![Search tip](docs/screenshots/onboarding-5-tip-search.png) | ![Export tip](docs/screenshots/onboarding-6-tip-export.png) |
+
 ## Install and run
 
 You need macOS 14 or later and the Swift toolchain (Xcode or the Command Line
