@@ -120,7 +120,7 @@ actor MessageRepository {
         databasePath = nil
 
         let temporaryURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("MessageExtract-\(UUID().uuidString).db")
+            .appendingPathComponent("\(Self.copyNamePrefix)\(UUID().uuidString).db")
         let temporaryPath = temporaryURL.path
 
         do {
@@ -1121,6 +1121,20 @@ actor MessageRepository {
             throw MessageRepositoryError.writeFailed(error.localizedDescription)
         }
     }
+
+    /// Deletes every database copy this app has left in `directory`. Called at
+    /// quit (all windows share one process) and at launch, which clears copies
+    /// left by a crash or force quit.
+    static func removeAllCopies(
+        in directory: URL = FileManager.default.temporaryDirectory
+    ) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix(copyNamePrefix) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
+    static let copyNamePrefix = "MessageExtract-"
 
     private static func removeCopiedDatabase(at path: String) {
         for suffix in ["", "-wal", "-shm"] {

@@ -264,6 +264,21 @@ final class MessageDatabaseTests: XCTestCase {
         XCTAssertEqual(message.reactions.first?.senderName, "bob@example.com")
     }
 
+    func testRemoveAllCopiesDeletesOnlyAppCopies() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("copies-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        MessageRepository.removeAllCopies(in: dir) // empty directory: no-op
+        MessageRepository.removeAllCopies(in: dir.appendingPathComponent("missing"))
+        for name in ["MessageExtract-a.db", "MessageExtract-a.db-wal", "MessageExtract-a.db-shm", "other.db"] {
+            try Data("x".utf8).write(to: dir.appendingPathComponent(name))
+        }
+        MessageRepository.removeAllCopies(in: dir)
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertEqual(left, ["other.db"])
+    }
+
     func testEmptyAndInvalidInputsAreHandled() async throws {
         let unknown = Contact(
             id: "handle:unknown@example.com",

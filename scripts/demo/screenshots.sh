@@ -29,7 +29,7 @@ if ! "$WORK/window_id" --check-permission; then
   exit 1
 fi
 # The app copies each database it opens into the user temp folder and deletes
-# the copy on a clean quit; killed captures leave theirs, so remove those.
+# the copies at quit and at the next launch; this script also removes any it finds.
 APP_TEMP="$(getconf DARWIN_USER_TEMP_DIR)"
 mkdir -p "$OUT"
 
