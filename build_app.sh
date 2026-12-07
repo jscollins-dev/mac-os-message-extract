@@ -79,9 +79,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>NSSupportsAutomaticTermination</key>
-    <true/>
+    <false/>
     <key>NSSupportsSuddenTermination</key>
-    <true/>
+    <false/>
     <key>NSContactsUsageDescription</key>
     <string>Message Extract shows your contacts' names next to their phone numbers and email addresses in the conversation list.</string>
 </dict>

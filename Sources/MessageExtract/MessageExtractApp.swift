@@ -25,6 +25,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
 
+        // Copies of the Messages database left by a crash or force quit.
+        MessageRepository.removeAllCopies()
+
         // Scrub any persisted NSWindow frame/autosave entries — those are
         // the real reason SwiftUI's .defaultSize is ignored on relaunch.
         let defaults = UserDefaults.standard
@@ -58,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let frame = NSRect(origin: origin, size: NSSize(width: w, height: h))
         window.setFrame(frame, display: true, animate: false)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MessageRepository.removeAllCopies()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
